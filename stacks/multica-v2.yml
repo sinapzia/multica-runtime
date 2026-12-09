@@ -134,6 +134,7 @@ secrets:
     external: true
   claude_oauth_token:
     external: true
+    name: claude_oauth_token_2026_12
   openai_api_key:
     external: true
 
