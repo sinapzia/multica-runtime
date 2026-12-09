@@ -130,6 +130,23 @@ must be `tasks.agent:9001` (DNS round-robin over the agent tasks). A single node
 IP, a node hostname, or a VIP-resolving name pins Portainer to one agent
 forever — and it may not be the manager's.
 
+**The cluster can also drop later, with the env var still set.** The deploy
+then fails with:
+
+    failed to get docker info: Error response from daemon: The agent was unable
+    to contact any other agent located on a manager node
+
+and the agent logs show `unable to redirect request to a manager node: no
+manager node found`. Confirm `AGENT_CLUSTER_ADDR` is still there (inspect
+command above), then restart the agents. That alone fixed it on 2026-12-09:
+
+```bash
+docker service update --force portainer_agent
+docker service logs portainer_agent --since 2m | grep -iE "EventMemberJoin|cluster mode"
+```
+
+Each agent must log `EventMemberJoin` for both nodes before you retry the deploy.
+
 ### 1. Create the Docker secrets
 
 Every stack declares its secrets as `external: true`, so **they must exist
@@ -575,6 +592,24 @@ If the `claude_oauth_token` secret isn't set, log in interactively once
 
 `-u root` writes the credentials to `/root/.claude`, outside the volume, and
 they vanish on the next redeploy.
+
+## Rotating the Claude Code OAuth token
+
+Agents failing with `401 OAuth access token has been revoked` means the token
+in the secret is dead. That happens if it expires or if someone signs out all
+sessions on claude.ai, as happened on 2026-12-09. Restarting won't help: the
+entrypoint reloads the same token on every boot.
+
+1. Mint a new token on a machine with a browser: `claude setup-token`.
+2. Create a new secret, named by date because secrets can't be updated in place:
+   `printf '%s' '<token>' | docker secret create claude_oauth_token_YYYY_MM -`
+3. Change `name:` under `secrets: claude_oauth_token:` in
+   `stacks/multica-v2.yml` (and `overlays/claude.yml`). The key stays
+   `claude_oauth_token`, so the mount path and `entrypoint.sh` don't change.
+4. Paste the stack into Portainer and **Update the stack**. Check
+   `docker service logs multica-v2_runtime` for
+   `Claude Code will authenticate with the OAuth token secret.`
+5. Remove the old secret with `docker secret rm <old-name>`.
 
 ## Bumping the pinned Claude Code / OpenCode version
 
